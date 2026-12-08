@@ -2449,12 +2449,7 @@ async function shareMyReport(){
       }).join('')}
     </div>`;
     // 3) 荣誉墙：这个名字拿了哪些奖
-    const hof=await fb.get('tournament/hallOfFame')||{};
-    const myAwards=HOF_AWARDS.filter(a=>{
-      const w=hof[a.key];
-      if(!w)return false;
-      return String(w).split(/[、/,，]/).map(x=>x.trim()).includes(cName);
-    });
+    const myAwards=s4HonorsFor(cName);
     // 渲染分享卡
     let ov=document.getElementById('myReportOverlay');
     if(!ov){ov=document.createElement('div');ov.id='myReportOverlay';
@@ -2470,7 +2465,7 @@ async function shareMyReport(){
       <div id="myReportCard" style="width:520px;max-width:94vw;background:linear-gradient(160deg,#101a3a,#0c1330);border:2px solid rgba(255,215,60,.4);border-radius:18px;overflow:hidden;box-shadow:0 16px 50px rgba(0,0,0,.7);">
         <div style="padding:24px 24px 16px;text-align:center;background:linear-gradient(180deg,rgba(20,26,52,.9),transparent);border-bottom:1px solid rgba(255,215,60,.15);">
           <div style="display:inline-block;background:linear-gradient(145deg,#ffe9a8,#e8b563);color:#2a1f00;font-size:12px;font-weight:900;padding:3px 14px;border-radius:12px;letter-spacing:2px;margin-bottom:8px;">S4《问道》赛季战报</div>
-          <div style="font-size:11px;letter-spacing:3px;color:rgba(255,215,60,.7);margin-bottom:8px;">SEASON THREE · DREAM EXPEDITION</div>
+          <div style="font-size:11px;letter-spacing:3px;color:rgba(255,215,60,.7);margin-bottom:8px;">SEASON FOUR · 问道 · 凡人修仙</div>
           <div style="font-size:52px;line-height:1;margin-bottom:8px;">${esc(cEmoji||'🎭')}</div>
           <div style="font-size:26px;font-weight:900;color:#fdd840;text-shadow:0 0 18px rgba(255,210,40,.4);">${esc(cName)}</div>
           <div style="font-size:13px;color:rgba(220,195,140,.7);margin-top:6px;">远征至 · ${esc(reached)}（${pos} 格）</div>
@@ -6664,6 +6659,96 @@ async function ckVoid(id,key){await fbPutStrict(`${CK_BASE}/${id}/entries/${key}
   };
   addBtns();setTimeout(addBtns,1500);ckLoadBonus();
   const _sp=typeof showPage==='function'?showPage:null;if(_sp){showPage=function(){const r=_sp.apply(this,arguments);setTimeout(addBtns,50);return r;};}
+})();
+
+// ══ S4 终榜荣誉（称号）· 称号与玩家名绑定 ══
+// 荣誉榜写在代码里（赛季已结束，不再变动）；按玩家名字匹配，忽略大小写和首尾空格。
+const S4_HONORS=[
+  {key:'yidai',   icon:'🥇',name:'一代天尊',who:['乌拉'],   crit:'决赛日冠军',top:true},
+  {key:'wendao',  icon:'👑',name:'问道至尊',who:['疯子'],   crit:'本赛季修为最高 · 唯一登上九重天',top:true},
+  {key:'dadao',   icon:'⚔', name:'大道独尊',who:['Eric']},
+  {key:'dengxian',icon:'🚀',name:'登仙之首',who:['小红帽']},
+  {key:'dujie',   icon:'💫',name:'渡劫飞升',who:['罗亮']},
+  {key:'tianming',icon:'🍀',name:'天命之子',who:['OK']},
+  {key:'xiaoyao', icon:'🌙',name:'逍遥散仙',who:['露鸣']},
+  {key:'fangu',   icon:'🔄',name:'反骨道尊',who:['Raymond']},
+  {key:'hundun',  icon:'🎭',name:'混沌魔尊',who:['贝贝']},
+  {key:'tianji',  icon:'🔮',name:'天机窥狼',who:['Dara']},
+  {key:'hufa',    icon:'🛡', name:'护法结界',who:['岑老师']},
+  {key:'zhendu',  icon:'☠', name:'鸩毒判官',who:['疯子']},
+  {key:'danlu',   icon:'🧪',name:'丹炉炸缸',who:['Dara']},
+  {key:'zhumo',   icon:'🏹',name:'诛魔一箭',who:['Dara']},
+  {key:'wulei',   icon:'⚡',name:'五雷轰顶',who:['Evi']},
+  {key:'duosha',  icon:'🎭',name:'夺舍伪仙',who:['Tim']},
+  {key:'qunlang', icon:'🐺',name:'群狼蔽月',who:['疯子']},
+  {key:'langwang',icon:'👹',name:'狼王降世',who:['疯子']},
+  {key:'busi',    icon:'🏆',name:'不死真君',who:['罗亮']},
+];
+const s4HNorm=n=>String(n==null?'':n).trim().toLowerCase();
+function s4HonorsFor(name){const k=s4HNorm(name);return k?S4_HONORS.filter(h=>h.who.some(w=>s4HNorm(w)===k)):[];}
+function s4HonorChip(name){
+  if(typeof league!=='undefined'&&league.season&&league.season!==SEASON)return '';
+  const hs=s4HonorsFor(name);if(!hs.length)return '';
+  return `<span class="honor-chip" title="${hs.map(h=>leagueEsc(h.name)).join('、')}">${hs[0].icon} ${hs[0].name}${hs.length>1?` <i>+${hs.length-1}</i>`:''}</span>`;
+}
+function s4HonorBadges(name){
+  return s4HonorsFor(name).map(h=>`<span class="honor-badge">${h.icon} ${leagueEsc(h.name)}</span>`).join('');
+}
+function s4HofHtml(){
+  const avatar={},idOf={};
+  Object.values((typeof league!=='undefined'&&league.players)||{}).forEach(p=>{if(p&&p.name){const k=s4HNorm(p.name);avatar[k]=p.emoji||'🎭';idOf[k]=p.id;}});
+  const winners=(h,big)=>h.who.map(w=>{
+    const k=s4HNorm(w),id=idOf[k];
+    return `<div class="hof-body" style="margin-top:6px;"><span class="hof-ava">${avatar[k]||'🏅'}</span><div class="hof-winline"><div class="hof-winner"${id?` style="cursor:pointer;text-decoration:underline dotted;" onclick="leagueProfile('${leagueEsc(id)}')"`:''}>${leagueEsc(w)}</div>${h.crit?`<div class="hof-crit">${leagueEsc(h.crit)}</div>`:''}</div></div>`;
+  }).join('');
+  const card=(h,big)=>`<div class="hof-card${big?' hof-mvp':''}"><div class="hof-head"><span class="hof-ic">${h.icon}</span><span class="hof-nm">${h.name}</span></div>${winners(h,big)}</div>`;
+  const tops=S4_HONORS.filter(h=>h.top),rest=S4_HONORS.filter(h=>!h.top);
+  return `<div class="hof-wall" id="s4HofWall">
+    <div class="hof-title"><div class="hof-season">SEASON FOUR</div><div class="hof-h1">🏔 问道 · 凡人修仙</div><div class="hof-en">HALL OF FAME</div>
+      <button onclick="s4ShareHof()" style="margin-top:12px;font-family:inherit;font-size:12px;font-weight:700;padding:6px 16px;border-radius:20px;border:1px solid rgba(255,215,60,.5);background:rgba(255,215,60,.12);color:#fdd840;cursor:pointer;">📷 保存荣誉榜图片</button>
+    </div>
+    ${tops.map(h=>card(h,true)).join('<div style="height:12px"></div>')}
+    <div class="hof-subtitle">🏅 第四赛季荣誉榜</div>
+    <div class="hof-grid">${rest.map(h=>card(h,false)).join('')}</div>
+  </div>`;
+}
+function s4ShareHof(){
+  const el=document.getElementById('s4HofWall');
+  if(!el||typeof html2canvas==='undefined'){toast('生成失败，请直接截图');return;}
+  toast('正在生成图片...');
+  html2canvas(el,{scale:2,backgroundColor:'#160f08',useCORS:true,logging:false}).then(c=>{
+    c.toBlob(b=>{const u=URL.createObjectURL(b);const a=document.createElement('a');a.href=u;a.download='S4荣誉榜.png';a.click();URL.revokeObjectURL(u);toast('✓ 已保存');},'image/png');
+  }).catch(e=>{console.error(e);toast('生成失败，请直接截图');});
+}
+(function(){
+  try{
+    const st=document.createElement('style');
+    st.textContent='.honor-chip{display:inline-block;font-size:10px;font-weight:700;padding:1px 7px;border-radius:9px;margin-left:6px;border:1px solid rgba(255,190,90,.6);color:#2a1f00;background:linear-gradient(145deg,#ffe9a8,#e8b563);vertical-align:middle;white-space:nowrap}.honor-chip i{font-style:normal;opacity:.7}.honor-row{margin:8px 0 2px;text-align:center}.honor-badge{display:inline-block;background:linear-gradient(145deg,#ffe9a8,#e8b563);color:#2a1f00;font-size:12px;font-weight:700;padding:4px 10px;border-radius:12px;margin:3px 4px 0 0}';
+    document.head.appendChild(st);
+    // 排行榜 / 个人页标题：境界旁边带上称号
+    const _rc=realmChipFor;
+    realmChipFor=function(name){return _rc.apply(this,arguments)+s4HonorChip(name);};
+    // 个人页：显示这位玩家的全部称号
+    const _lp2=leagueProfile;
+    leagueProfile=function(id){
+      const r=_lp2.apply(this,arguments);
+      try{
+        if(league.season===SEASON){
+          const p=league.players?.[id];
+          const row=document.querySelector('#leagueArea .league-profile');
+          const html=p?s4HonorBadges(p.name):'';
+          if(row&&html&&!row.querySelector('.honor-row'))(document.getElementById('reincTag')||row.lastElementChild).insertAdjacentHTML('beforebegin',`<div class="honor-row">${html}</div>`);
+        }
+      }catch(e){}
+      return r;
+    };
+    // 联赛中心「荣誉墙」：S4 显示本赛季荣誉榜（S3 档案页仍走原来的 S3 荣誉墙）
+    const _rh=renderHallOfFameView;
+    renderHallOfFameView=async function(){
+      if(!window.HOF_SRC&&typeof league!=='undefined'&&league.season===SEASON)return s4HofHtml();
+      return _rh.apply(this,arguments);
+    };
+  }catch(e){console.warn('S4 荣誉模块加载失败(不影响核心功能):',e);}
 })();
 </script>
 </body>
