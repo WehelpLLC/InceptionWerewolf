@@ -1393,7 +1393,7 @@ async function loadRecapsView(){
   </div>`;
   if(!allList.length){el.innerHTML=trackTabs+'<div class="no-data">暂无战报<br><small>对局复盘由管理员发布后显示</small></div>';return;}
   // 同时加载战绩和玩家名单，用于座位表联动和赛道判断
-  const[matchData,playerData]=await Promise.all([fb.get((window.RECAP_SRC?'playerProfiles/s3':P_PATH)+'/matches'),fb.get((window.RECAP_SRC?'playerProfiles/s3':P_PATH)+'/players')]);
+  const[matchData,playerData]=await Promise.all([fb.get((window.RECAP_SRC?(window.RECAP_PROF||'playerProfiles/s3'):P_PATH)+'/matches'),fb.get((window.RECAP_SRC?(window.RECAP_PROF||'playerProfiles/s3'):P_PATH)+'/players')]);
   const matches=Object.values(matchData||{});
   const playerMap=playerData||{};
   // 给每篇复盘找到对应的那局战绩（周+局都匹配）
@@ -3639,7 +3639,7 @@ function s3aReturnAll(){
     }
     delete S3A_HOME[id];
   });
-  window.RECAP_SRC=null;window.HOF_SRC=null;
+  window.RECAP_SRC=null;window.HOF_SRC=null;window.RECAP_PROF=null;
 }
 
 function addS3Archive(){
@@ -6697,26 +6697,28 @@ function s4HonorChip(name){
 function s4HonorBadges(name){
   return s4HonorsFor(name).map(h=>`<span class="honor-badge">${h.icon} ${leagueEsc(h.name)}</span>`).join('');
 }
-function s4HofHtml(){
+function s4HofHtml(honors,opts){
+  honors=honors||S4_HONORS;opts=opts||{};
+  const wallId=opts.id||'s4HofWall',links=opts.links!==false;
   const avatar={},idOf={};
-  Object.values((typeof league!=='undefined'&&league.players)||{}).forEach(p=>{if(p&&p.name){const k=s4HCanon(p.name);avatar[k]=p.emoji||'🎭';idOf[k]=p.id;}});
-  const winners=(h,big)=>h.who.map(w=>{
-    const k=s4HCanon(w),id=idOf[k];
+  Object.values(opts.players||((typeof league!=='undefined'&&league.players)||{})).forEach(p=>{if(p&&p.name){const k=s4HCanon(p.name);avatar[k]=p.emoji||'🎭';idOf[k]=p.id;}});
+  const winners=(h)=>(h.who||[]).map(w=>{
+    const k=s4HCanon(w),id=links?idOf[k]:null;
     return `<div class="hof-body" style="margin-top:6px;"><span class="hof-ava">${avatar[k]||'🏅'}</span><div class="hof-winline"><div class="hof-winner"${id?` style="cursor:pointer;text-decoration:underline dotted;" onclick="leagueProfile('${leagueEsc(id)}')"`:''}>${leagueEsc(w)}</div>${h.crit?`<div class="hof-crit">${leagueEsc(h.crit)}</div>`:''}</div></div>`;
   }).join('');
-  const card=(h,big)=>`<div class="hof-card${big?' hof-mvp':''}"><div class="hof-head"><span class="hof-ic">${h.icon}</span><span class="hof-nm">${h.name}</span></div>${winners(h,big)}</div>`;
-  const tops=S4_HONORS.filter(h=>h.top),rest=S4_HONORS.filter(h=>!h.top);
-  return `<div class="hof-wall" id="s4HofWall">
+  const card=(h,big)=>`<div class="hof-card${big?' hof-mvp':''}"><div class="hof-head"><span class="hof-ic">${h.icon}</span><span class="hof-nm">${leagueEsc(h.name)}</span></div>${winners(h)}</div>`;
+  const tops=honors.filter(h=>h.top),rest=honors.filter(h=>!h.top);
+  return `<div class="hof-wall" id="${wallId}">
     <div class="hof-title"><div class="hof-season">SEASON FOUR</div><div class="hof-h1">🏔 问道 · 凡人修仙</div><div class="hof-en">HALL OF FAME</div>
-      <button onclick="s4ShareHof()" style="margin-top:12px;font-family:inherit;font-size:12px;font-weight:700;padding:6px 16px;border-radius:20px;border:1px solid rgba(255,215,60,.5);background:rgba(255,215,60,.12);color:#fdd840;cursor:pointer;">📷 保存荣誉榜图片</button>
+      <button onclick="s4ShareHof('${wallId}')" style="margin-top:12px;font-family:inherit;font-size:12px;font-weight:700;padding:6px 16px;border-radius:20px;border:1px solid rgba(255,215,60,.5);background:rgba(255,215,60,.12);color:#fdd840;cursor:pointer;">📷 保存荣誉榜图片</button>
     </div>
     ${tops.map(h=>card(h,true)).join('<div style="height:12px"></div>')}
     <div class="hof-subtitle">🏅 第四赛季荣誉榜</div>
     <div class="hof-grid">${rest.map(h=>card(h,false)).join('')}</div>
   </div>`;
 }
-function s4ShareHof(){
-  const el=document.getElementById('s4HofWall');
+function s4ShareHof(id){
+  const el=document.getElementById(id||'s4HofWall');
   if(!el||typeof html2canvas==='undefined'){toast('生成失败，请直接截图');return;}
   toast('正在生成图片...');
   html2canvas(el,{scale:2,backgroundColor:'#160f08',useCORS:true,logging:false}).then(c=>{
@@ -6753,6 +6755,184 @@ function s4ShareHof(){
     };
   }catch(e){console.warn('S4 荣誉模块加载失败(不影响核心功能):',e);}
 })();
+
+// ══ S4 历史档案（封存 + 只读「卷宗」页；结构同 S3 前世卷宗）══
+const S4A={src:null,tab:'map'};
+// 数据源：已封存 → archive/s4；未封存 → 仍读 S4 当前路径
+async function s4aResolveSrc(force){
+  if(S4A.src&&!force)return S4A.src;
+  const meta=await fb.get('archive/s4/meta');
+  S4A.src=(meta&&meta.frozenAt)
+    ?{mapPlayers:'archive/s4/mapPlayers',recaps:'archive/s4/recaps',hallOfFame:'archive/s4/hallOfFame',frozenAt:meta.frozenAt}
+    :{mapPlayers:T_MAP,recaps:T_RECAPS,hallOfFame:null,frozenAt:null};
+  return S4A.src;
+}
+function addS4Archive(){
+  const style=document.createElement('style');
+  style.textContent='#s4aWrap{display:none}#pg-league.s4mode #s4aWrap{display:block}#pg-league.s4mode>#leagueArea,#pg-league.s4mode .lh-live{display:none!important}.s4a-pane{display:none}.s4a-pane.on{display:block}.s4a-toggle.on{background:rgba(253,216,64,.18);border-color:rgba(253,216,64,.6);color:#fdd840}#s4Board{width:100%;max-width:1600px;margin:0 auto}';
+  document.head.appendChild(style);
+  const page=document.createElement('div');
+  page.className='s3a';page.id='s4aWrap';
+  page.innerHTML=`
+<div class="s3a-hero">
+  <div class="s3a-seal" aria-hidden="true"><b>封存</b><small>SEASON 4</small></div>
+  <div class="s3a-season">北美盗梦空间狼人杀联赛 · Season 4</div>
+  <h1>卷宗 · 问道 · 凡人修仙</h1>
+  <p>S4 已圆满收官。这里保存着每位道友的修为、战绩、战报与荣誉。</p>
+</div>
+<div class="tab-nav" role="tablist">
+  <div class="tab-btn s4a-tab on" data-t="map" onclick="s4aTab('map')">🏔 修行定格</div>
+  <div class="tab-btn s4a-tab" data-t="lb" onclick="s4aTab('lb')">📊 积分榜</div>
+  <div class="tab-btn s4a-tab" data-t="recap" onclick="s4aTab('recap')">📖 战报</div>
+  <div class="tab-btn s4a-tab" data-t="hof" onclick="s4aTab('hof')">🏆 荣誉榜</div>
+</div>
+<div class="s4a-pane on" id="s4aP-map">
+  <div id="s4aMapSum"></div>
+  <div class="map-scroll" style="padding:12px 16px;"><div class="iboard" id="s4Board"></div></div>
+</div>
+<div class="s4a-pane" id="s4aP-lb"><div class="s3a-lbwrap" id="s4aLbHold"></div></div>
+<div class="s4a-pane" id="s4aP-recap"><div id="s4aRecapHold" style="max-width:900px;margin:auto;padding-top:14px;"></div></div>
+<div class="s4a-pane" id="s4aP-hof"><div class="s3a-hofwrap" id="s4aHofBox"></div></div>
+<div class="s3a-note" id="s4aNote"></div>`;
+  const lg=document.getElementById('pg-league');
+  const head=lg?.querySelector('.league-head');
+  if(!lg||!head)throw new Error('联赛中心未就绪');
+  const s3w=document.getElementById('s3aWrap');
+  (s3w||head).after(page);
+  const tg=document.createElement('button');tg.className='topbar-btn s4a-toggle';tg.id='s4aToggle';tg.textContent='📜 S4 卷宗';tg.onclick=s4aToggle;
+  const s3t=document.getElementById('s3aToggle');
+  if(s3t)s3t.before(tg);else head.lastElementChild?.prepend(tg);
+  head.querySelectorAll('button[onclick="toggleHallOfFame()"],#leagueSeason').forEach(el=>el.classList.add('lh-live'));
+  // 与 S3 卷宗互斥：打开一个会先关掉另一个
+  const _l3=s3aLeave;s3aLeave=function(){_l3.apply(this,arguments);s4aLeave();};
+  const _o3=s3aOpen;s3aOpen=function(){s4aLeave();return _o3.apply(this,arguments);};
+}
+function s4aIsOn(){return document.getElementById('pg-league')?.classList.contains('s4mode');}
+function s4aLeave(){
+  if(!s4aIsOn())return;
+  s3aReturnAll();
+  document.getElementById('pg-league')?.classList.remove('s4mode');
+  const tg=document.getElementById('s4aToggle');if(tg){tg.classList.remove('on');tg.textContent='📜 S4 卷宗';}
+}
+function s4aOpen(){
+  const lg=document.getElementById('pg-league');if(!lg)return;
+  if(!lg.classList.contains('on')){showPage('pg-league');}
+  s3aLeave();
+  hofShown=false;
+  lg.classList.add('s4mode');
+  const tg=document.getElementById('s4aToggle');if(tg){tg.classList.add('on');tg.textContent='← 当前赛季';}
+  window.scrollTo(0,0);
+  s4aTab(S4A.tab||'map');
+}
+function s4aToggle(){
+  if(!s4aIsOn()){s4aOpen();return;}
+  s4aLeave();
+  leagueLoadSeasons();
+}
+async function s4aTab(t){
+  S4A.tab=t;
+  document.querySelectorAll('.s4a-tab').forEach(b=>b.classList.toggle('on',b.dataset.t===t));
+  document.querySelectorAll('.s4a-pane').forEach(x=>x.classList.toggle('on',x.id==='s4aP-'+t));
+  const src=await s4aResolveSrc();
+  const note=document.getElementById('s4aNote');
+  if(note)note.textContent=src.frozenAt?`档案封存于 ${String(src.frozenAt).slice(0,10)}`:'';
+  try{
+    if(t==='map')await s4aMap(src);
+    else if(t==='lb')await s4aLeaderboard();
+    else if(t==='recap')await s4aRecaps(src);
+    else if(t==='hof')await s4aHof(src);
+  }catch(e){console.error('S4 卷宗加载失败',e);}
+}
+async function s4aMap(src){
+  const box=document.getElementById('s4Board');if(!box)return;
+  box.className='iboard';box.style.cssText='';
+  box.innerHTML='<div class="no-data" style="padding:40px 20px;">正在展开修行地图…</div>';
+  const [data,prof]=await Promise.all([fb.get(src.mapPlayers),fb.get(`${P_PATH}/players`)]);
+  const byName={};Object.values(prof||{}).forEach(p=>{if(p&&p.name)byName[p.name]=p;});
+  const ps={};
+  Object.entries(data||{}).forEach(([k,p])=>{if(p)ps[k]={...p,avatarUrl:byName[p.name]?.avatarUrl||'',key:k};});
+  mapPlayers=ps; // 分享图读取全局 mapPlayers
+  const list=Object.values(ps);
+  if(!list.length){box.innerHTML='<div class="no-data" style="padding:40px 20px;">没有读取到 S4 地图数据，请稍后刷新重试。</div>';return;}
+  const far=Math.max(...list.map(p=>Number(p.position)||0));
+  const leaders=list.filter(p=>(Number(p.position)||0)===far).map(p=>p.name);
+  document.getElementById('s4aMapSum').innerHTML=`<div style="text-align:center;padding:16px 10px 2px;"><div style="font-weight:900;color:var(--G);letter-spacing:2px;">🏔 问道 · 最终定格</div><div style="font-size:11px;color:var(--dim);margin-top:4px;">${list.length} 位道友 · 最远 ${far} 格：${leaders.slice(0,3).map(s3aEsc).join('、')}${leaders.length>3?' 等':''}</div><button class="btn-gold" style="margin-top:10px;padding:8px 20px;font-size:13px;" onclick="rmShareMap()">📷 生成地图图片</button></div>`;
+  box.innerHTML='';
+  buildRealmMap('s4Board',ps,'');
+}
+async function s4aLeaderboard(){
+  const area=s3aBorrow('leagueArea','s4aLbHold');if(!area)return;
+  hofShown=false;
+  league.season=SEASON;
+  await leagueLoad();
+}
+async function s4aRecaps(src){
+  if(!s3aBorrow('recapsView','s4aRecapHold'))return;
+  window.RECAP_SRC=src.recaps;window.RECAP_PROF=P_PATH;
+  await loadRecapsView();
+}
+async function s4aHof(src){
+  const el=document.getElementById('s4aHofBox');if(!el)return;
+  el.innerHTML='<div class="no-data">加载荣誉榜…</div>';
+  const [saved,prof]=await Promise.all([src.hallOfFame?fb.get(src.hallOfFame):null,fb.get(`${P_PATH}/players`)]);
+  // 已封存：读封存时存下的荣誉记录；否则用代码里的终榜
+  const honors=(saved&&Object.keys(saved).length)
+    ?S4_HONORS.map(h=>{const r=saved[h.key];return r?{...h,icon:r.icon||h.icon,name:r.name||h.name,who:[].concat(r.who||h.who),crit:r.crit||'',top:!!r.top}:h;})
+    :S4_HONORS;
+  el.innerHTML=s4HofHtml(honors,{players:prof||{},links:false,id:'s4aHofWall'});
+}
+// ── 管理员：封存 S4 ──
+async function s4aAdmStatus(){
+  const el=document.getElementById('s4aAdmStatus');if(!el)return;
+  el.textContent='检查中...';
+  const meta=await fb.get('archive/s4/meta');
+  el.innerHTML=meta&&meta.frozenAt
+    ?`✅ 已封存：${s3aEsc(String(meta.frozenAt).replace('T',' ').slice(0,16))}<br><span style="font-size:11px;color:var(--dim)">地图 ${meta.mapPlayers||0} 人 · 战报 ${meta.recaps||0} 篇 · 荣誉 ${meta.hallOfFame||0} 项</span>`
+    :'⏳ 尚未封存：S4 卷宗目前直接读取 S4 当前数据。';
+}
+async function s4aFreeze(){
+  if(!confirm('把 S4 的修行地图、战报、终榜荣誉封存为归档副本？\n（可重复操作，以最后一次为准）'))return;
+  const el=document.getElementById('s4aAdmStatus');if(el)el.textContent='封存中，请勿关闭页面…';
+  const [mp,rc]=await Promise.all([fb.get(T_MAP),fb.get(T_RECAPS)]);
+  if(!mp||!Object.keys(mp).length){alert('没有读取到地图数据，已取消封存（避免存入空档案）。请检查网络后重试。');s4aAdmStatus();return;}
+  const hof={};S4_HONORS.forEach(h=>{hof[h.key]={icon:h.icon,name:h.name,who:h.who,crit:h.crit||'',top:!!h.top};});
+  try{
+    await fbPutStrict('archive/s4/mapPlayers',mp);
+    await fbPutStrict('archive/s4/recaps',rc||{});
+    await fbPutStrict('archive/s4/hallOfFame',hof);
+    // meta 最后写：只有前三份都成功才算封存完成
+    await fbPutStrict('archive/s4/meta',{frozenAt:new Date().toISOString(),mapPlayers:Object.keys(mp).length,recaps:Object.keys(rc||{}).length,hallOfFame:Object.keys(hof).length});
+    S4A.src=null;
+    toast('✓ S4 已封存');
+  }catch(e){
+    alert('封存失败：'+e.message+'\n\n如果提示 Permission denied，需要在 Firebase 规则里开放 archive 路径的读写。');
+  }
+  s4aAdmStatus();
+}
+async function s4aDownloadBackup(){
+  toast('正在打包备份…');
+  const [t,p,a]=await Promise.all([fb.get('tournament'),fb.get(P_PATH),fb.get('archive/s4')]);
+  if(!t&&!p){alert('没有读取到数据，请检查网络后重试。');return;}
+  const blob=new Blob([JSON.stringify({exportedAt:new Date().toISOString(),tournament:t||{},playerProfiles_s4:p||{},archive_s4:a||{}},null,1)],{type:'application/json'});
+  const url=URL.createObjectURL(blob);
+  const link=document.createElement('a');link.href=url;link.download=`S4-backup-${new Date().toISOString().slice(0,10)}.json`;
+  document.body.appendChild(link);link.click();link.remove();
+  setTimeout(()=>URL.revokeObjectURL(url),4000);
+}
+try{
+  addS4Archive();
+  const ap7=document.querySelector('#ap7 .adm-body');
+  if(ap7){
+    ap7.insertAdjacentHTML('beforeend',`<div class="sec-title" style="margin-top:20px;">📦 S4 数据封存</div>
+      <div id="s4aAdmStatus" style="font-size:13px;color:var(--text);padding:12px 14px;border:1px solid var(--line);border-radius:9px;background:var(--panel);">检查中...</div>
+      <div style="font-size:12px;color:var(--dim);line-height:1.9;margin:12px 0 14px;">「封存」会把 S4 的修行地图、战报和终榜荣誉复制一份到 <b>archive/s4</b>。封存后，联赛中心的「📜 S4 卷宗」只读这份副本，S5 期间对联赛数据的改动不会影响它。可以重复封存，以最后一次为准。</div>
+      <button class="btn-gold" style="width:100%;" onclick="s4aFreeze()">📦 封存 S4 数据</button>
+      <button class="topbar-btn" style="width:100%;margin-top:10px;padding:10px;" onclick="s4aDownloadBackup()">⬇️ 下载 S4 完整备份（JSON）</button>`);
+    const at7=document.getElementById('at7');if(at7)at7.textContent='📦 赛季归档';
+    const _sw=switchAdmTab;
+    switchAdmTab=function(n){const r=_sw.apply(this,arguments);if(n===7)s4aAdmStatus();return r;};
+  }
+}catch(e){console.warn('S4 卷宗加载失败(不影响核心功能):',e);}
 </script>
 </body>
 </html>
