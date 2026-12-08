@@ -6685,7 +6685,10 @@ const S4_HONORS=[
   {key:'busi',    icon:'🏆',name:'不死真君',who:['罗亮']},
 ];
 const s4HNorm=n=>String(n==null?'':n).trim().toLowerCase();
-function s4HonorsFor(name){const k=s4HNorm(name);return k?S4_HONORS.filter(h=>h.who.some(w=>s4HNorm(w)===k)):[];}
+// 玩家改过名：网站里的当前昵称 → 荣誉榜上写的名字
+const S4_ALIAS={'没有灵根真的不能修仙吗':'罗亮'};
+const s4HCanon=n=>{const k=s4HNorm(n);return S4_ALIAS[k]?s4HNorm(S4_ALIAS[k]):k;};
+function s4HonorsFor(name){const k=s4HCanon(name);return k?S4_HONORS.filter(h=>h.who.some(w=>s4HCanon(w)===k)):[];}
 function s4HonorChip(name){
   if(typeof league!=='undefined'&&league.season&&league.season!==SEASON)return '';
   const hs=s4HonorsFor(name);if(!hs.length)return '';
@@ -6696,9 +6699,9 @@ function s4HonorBadges(name){
 }
 function s4HofHtml(){
   const avatar={},idOf={};
-  Object.values((typeof league!=='undefined'&&league.players)||{}).forEach(p=>{if(p&&p.name){const k=s4HNorm(p.name);avatar[k]=p.emoji||'🎭';idOf[k]=p.id;}});
+  Object.values((typeof league!=='undefined'&&league.players)||{}).forEach(p=>{if(p&&p.name){const k=s4HCanon(p.name);avatar[k]=p.emoji||'🎭';idOf[k]=p.id;}});
   const winners=(h,big)=>h.who.map(w=>{
-    const k=s4HNorm(w),id=idOf[k];
+    const k=s4HCanon(w),id=idOf[k];
     return `<div class="hof-body" style="margin-top:6px;"><span class="hof-ava">${avatar[k]||'🏅'}</span><div class="hof-winline"><div class="hof-winner"${id?` style="cursor:pointer;text-decoration:underline dotted;" onclick="leagueProfile('${leagueEsc(id)}')"`:''}>${leagueEsc(w)}</div>${h.crit?`<div class="hof-crit">${leagueEsc(h.crit)}</div>`:''}</div></div>`;
   }).join('');
   const card=(h,big)=>`<div class="hof-card${big?' hof-mvp':''}"><div class="hof-head"><span class="hof-ic">${h.icon}</span><span class="hof-nm">${h.name}</span></div>${winners(h,big)}</div>`;
